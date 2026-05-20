@@ -1,0 +1,26 @@
+fastapi==0.110.0
+uvicorn[standard]==0.29.0
+httpx==0.27.0
+sqlalchemy[asyncio]==2.0.29
+asyncpg==0.29.0
+alembic==1.13.1
+pydantic==2.6.4
+pydantic-settings==2.2.1
+structlog==24.1.0
+prometheus-client==0.20.0
+redis==5.0.4
+tenacity==8.2.3
+sse-starlette==2.0.0
+tiktoken==0.7.0
+
+# ── LLM provider SDKs (Phase 7) ──────────────────────────────────────────
+# We talk to OpenAI / Anthropic / Ollama directly via httpx (zero extra
+# transitive deps), but installing the official SDKs makes future provider
+# features (function-calling helpers, vision, etc.) one import away.
+openai==1.30.1
+anthropic==0.25.0
+
+# Optional: heavier graph orchestrator for multi-agent flows. Wire up when
+# needed — the in-house orchestrator already covers single-agent loops.
+# langgraph==0.0.51
+# langchain-core==0.1.52

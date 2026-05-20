@@ -1,0 +1,225 @@
+name: hap
+
+# Humanoid AI Operating Agent — local dev stack.
+# All services share the `hap-net` bridge network. Data persisted in named volumes.
+
+x-python-base: &python-base
+  image: hap-api-gateway:latest         # all python services reuse the same image
+  build:
+    context: .
+    dockerfile: infrastructure/docker/Dockerfile.python-service
+  env_file: infrastructure/docker/.env
+  environment:
+    HAP_DEV: "1"                        # enables uvicorn --reload
+  volumes:
+    - ./api-gateway:/app/api-gateway:rw
+    - ./services:/app/services:rw
+    - ./shared:/app/shared:rw
+  networks: [hap-net]
+  depends_on:
+    # One-shot Alembic runs (same order as ``make migrate``) before any API worker starts.
+    db-migrate: { condition: service_completed_successfully }
+    # service_started: on some Docker Desktop (Windows) hosts, postgres healthchecks
+    # fail with OCI exec/setns errors even though the DB is up; apps retry DB on boot.
+    postgres: { condition: service_started }
+    redis:    { condition: service_started }
+  restart: unless-stopped
+
+services:
+  # ──────────────── Datastores ────────────────
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: hap-postgres
+    # Use env_file (not ${VAR} interpolation) so `docker compose up` works without --env-file.
+    env_file:
+      - infrastructure/docker/.env
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports: ["5432:5432"]
+    networks: [hap-net]
+
+  redis:
+    image: redis:7-alpine
+    container_name: hap-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    ports: ["6379:6379"]
+    networks: [hap-net]
+
+  # One-shot migrations (Compose: ``condition: service_completed_successfully`` on app services).
+  # Container shows Exited (0) after success — that is expected, not a failure.
+  # Overrides image ENTRYPOINT so this is not uvicorn. Same image/build as other Python services.
+  db-migrate:
+    image: hap-api-gateway:latest
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.python-service
+    container_name: hap-db-migrate
+    env_file: infrastructure/docker/.env
+    environment:
+      HAP_DEV: "1"
+    volumes:
+      - ./api-gateway:/app/api-gateway:rw
+      - ./services:/app/services:rw
+      - ./shared:/app/shared:rw
+    networks: [hap-net]
+    depends_on:
+      postgres: { condition: service_started }
+    restart: "no"
+    entrypoint: ["/bin/bash", "-c"]
+    command: >
+      set -eux &&
+      cd /app/services/auth-service && alembic upgrade head &&
+      cd /app/services/agent-service && alembic upgrade head &&
+      cd /app/services/memory-service && alembic upgrade head &&
+      cd /app/services/audit-service && alembic upgrade head
+
+  # ──────────────── Identity (Keycloak) ───────
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0
+    container_name: hap-keycloak
+    command: ["start-dev"]
+    env_file:
+      - infrastructure/docker/.env
+    environment:
+      KC_DB: dev-mem
+    ports: ["8081:8080"]
+    networks: [hap-net]
+
+  # ──────────────── Application services ──────
+  api-gateway:
+    <<: *python-base
+    container_name: hap-api-gateway
+    environment:
+      HAP_SERVICE_NAME: api-gateway
+      HAP_SERVICE_DIR: api-gateway
+      HAP_SERVICE_PORT: "8000"
+    ports: ["8000:8000"]
+
+  auth-service:
+    <<: *python-base
+    container_name: hap-auth-service
+    environment:
+      HAP_SERVICE_NAME: auth-service
+      HAP_SERVICE_DIR: services/auth-service
+      HAP_SERVICE_PORT: "8001"
+    ports: ["8001:8001"]
+
+  agent-service:
+    <<: *python-base
+    container_name: hap-agent-service
+    environment:
+      HAP_SERVICE_NAME: agent-service
+      HAP_SERVICE_DIR: services/agent-service
+      HAP_SERVICE_PORT: "8002"
+    ports: ["8002:8002"]
+
+  execution-service:
+    <<: *python-base
+    container_name: hap-execution-service
+    # Root + Docker socket: `docker` CLI in the container talks to the host daemon
+    # (Docker Desktop / Linux dockerd), not an isolated in-container engine.
+    user: "0:0"
+    environment:
+      HAP_SERVICE_NAME: execution-service
+      HAP_SERVICE_DIR: services/execution-service
+      HAP_SERVICE_PORT: "8003"
+      # Host engine socket is mounted at this path (see HAP_CONTAINER_ENGINE_SOCKET); .env may set DOCKER_HOST.
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - ./api-gateway:/app/api-gateway:rw
+      - ./services:/app/services:rw
+      - ./shared:/app/shared:rw
+      - ${HAP_CONTAINER_ENGINE_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    ports: ["8003:8003"]
+
+  security-service:
+    <<: *python-base
+    container_name: hap-security-service
+    environment:
+      HAP_SERVICE_NAME: security-service
+      HAP_SERVICE_DIR: services/security-service
+      HAP_SERVICE_PORT: "8004"
+    ports: ["8004:8004"]
+
+  memory-service:
+    <<: *python-base
+    container_name: hap-memory-service
+    environment:
+      HAP_SERVICE_NAME: memory-service
+      HAP_SERVICE_DIR: services/memory-service
+      HAP_SERVICE_PORT: "8005"
+    ports: ["8005:8005"]
+
+  audit-service:
+    <<: *python-base
+    container_name: hap-audit-service
+    environment:
+      HAP_SERVICE_NAME: audit-service
+      HAP_SERVICE_DIR: services/audit-service
+      HAP_SERVICE_PORT: "8007"
+    ports: ["8007:8007"]
+
+  tool-connector-service:
+    <<: *python-base
+    container_name: hap-tool-connector-service
+    # Root is required to read the mounted Docker socket on many hosts (hap user
+    # gets Permission denied). Narrow this in prod (group_add host docker GID).
+    user: "0:0"
+    environment:
+      # Bridge runs on the Docker host (same machine); default only when unset in .env
+      DESKTOP_BRIDGE_URL: ${DESKTOP_BRIDGE_URL:-http://host.docker.internal:18795}
+      # Persist Plugin Marketplace–saved tokens across container recreates
+      HAP_CONNECTOR_SECRETS_PATH: /var/lib/hap/connector-secrets.json
+      HAP_SERVICE_NAME: tool-connector-service
+      HAP_SERVICE_DIR: services/tool-connector-service
+      HAP_SERVICE_PORT: "8009"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Host container engine API (Docker Desktop / Linux dockerd / Podman socket). See HAP_CONTAINER_ENGINE_SOCKET in .env.example.
+    volumes:
+      - ./api-gateway:/app/api-gateway:rw
+      - ./services:/app/services:rw
+      - ./shared:/app/shared:rw
+      - hap-connector-secrets:/var/lib/hap:rw
+      - ${HAP_CONTAINER_ENGINE_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    ports: ["8009:8009"]
+
+  # ──────────────── Frontend ──────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: dev
+    container_name: hap-frontend
+    # Pin Vite to the published host port (avoids stale images where package.json still used 3000).
+    command: ["npx", "vite", "--host", "0.0.0.0", "--port", "8080"]
+    env_file: infrastructure/docker/.env
+    volumes:
+      - ./frontend/src:/app/src:rw
+      - ./frontend/public:/app/public:ro
+      - ./frontend/index.html:/app/index.html:ro
+      - ./frontend/vite.config.ts:/app/vite.config.ts:ro
+      - ./frontend/tailwind.config.js:/app/tailwind.config.js:ro
+      - ./frontend/postcss.config.js:/app/postcss.config.js:ro
+      - ./frontend/tsconfig.json:/app/tsconfig.json:ro
+    ports: ["8080:8080"]
+    networks: [hap-net]
+    depends_on: [api-gateway]
+    restart: unless-stopped
+
+networks:
+  hap-net:
+    driver: bridge
+
+volumes:
+  pg-data:
+  redis-data:
+  hap-connector-secrets:

@@ -1,0 +1,16 @@
+<p>An agent requested approval for a <strong>{{ assessment.level | default("caution") }}</strong> action.</p>
+<table>
+  <tr><td><b>Capability</b></td><td><code>{{ capability or "(unknown)" }}</code></td></tr>
+  <tr><td><b>Risk score</b></td><td>{{ assessment.score | default("?") }}</td></tr>
+  <tr><td><b>Env</b></td><td>{{ assessment.target_env | default("dev") }}</td></tr>
+  {% if diff_preview and diff_preview.command %}
+  <tr><td><b>Command</b></td><td><code>{{ diff_preview.command }}</code></td></tr>
+  {% endif %}
+</table>
+{% if assessment.reasons %}
+<p><b>Reasons</b></p>
+<ul>{% for r in assessment.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+{% endif %}
+<p><a href="{{ ui_url | default('/approvals') }}">Open approval queue</a></p>
+<p style="color:#888">Approval id: <code>{{ approval_id }}</code>
+{% if two_person %} &middot; <b>two-person rule</b> applies{% endif %}</p>

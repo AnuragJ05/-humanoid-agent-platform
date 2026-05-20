@@ -1,0 +1,58 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  background: #121214;
+  background-image:
+    radial-gradient(circle at 28% 18%, rgba(243, 112, 33, 0.22) 0%, transparent 58%),
+    radial-gradient(circle at 82% 82%, rgba(148, 163, 184, 0.1) 0%, transparent 55%);
+}
+
+.glass {
+  background: rgba(28, 28, 31, 0.72);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  border: 1px solid rgba(243, 112, 33, 0.22);
+  box-shadow: 0 10px 40px -10px rgba(0, 0, 0, 0.55);
+}
+
+.neon-text {
+  background: linear-gradient(135deg, #ff9356, #F37021);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: rgba(243, 112, 33, 0.45);
+  border-radius: 3px;
+}
+
+/* Electron always-on-top widget window — strip page chrome */
+html.avatar-widget-mode,
+html.avatar-widget-mode body,
+html.avatar-widget-mode #root {
+  margin: 0;
+  padding: 0;
+  overflow: hidden !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  width: 100% !important;
+}
+html.avatar-widget-mode body,
+html.avatar-widget-mode #root {
+  background: transparent !important;
+  background-image: none !important;
+}

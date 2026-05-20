@@ -1,0 +1,10 @@
+{{ message | default("Critical alert raised by HAP.") }}
+
+Source:    {{ source | default("hap") }}
+Severity:  critical
+{% if context %}
+Context:
+{% for k, v in context.items() -%}
+  {{ k }}: {{ v }}
+{% endfor -%}
+{% endif %}

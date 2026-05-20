@@ -1,0 +1,6 @@
+Task succeeded.
+
+Title:    {{ title | default("(no title)") }}
+Task id:  {{ task_id }}
+Role:     {{ role | default("agent") }}
+Steps:    {{ step_count | default("?") }}

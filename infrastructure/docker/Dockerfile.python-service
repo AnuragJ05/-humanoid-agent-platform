@@ -1,0 +1,61 @@
+# Generic Dockerfile used by every Python microservice in the HAP stack.
+# The actual service is selected via $HAP_SERVICE_DIR at runtime.
+
+FROM python:3.11-slim AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential curl git ca-certificates libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Static Docker CLI only — talks to the host daemon when /var/run/docker.sock is mounted.
+# Avoids apt docker.io (pulls containerd + engine into every service image).
+# Pin to a bundle that exists under https://download.docker.com/linux/static/stable/<arch>/
+ARG DOCKER_CLI_VERSION=27.4.1
+RUN set -eux; \
+    ARCH="$(dpkg --print-architecture)"; \
+    case "$ARCH" in \
+      amd64) DARCH=x86_64 ;; \
+      arm64) DARCH=aarch64 ;; \
+      *) echo "unsupported arch: $ARCH"; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://download.docker.com/linux/static/stable/${DARCH}/docker-${DOCKER_CLI_VERSION}.tgz" \
+      | tar xz -C /tmp; \
+    mv /tmp/docker/docker /usr/local/bin/docker; \
+    chmod +x /usr/local/bin/docker; \
+    rm -rf /tmp/docker
+
+# Install shared package first (cached layer).
+COPY shared/python /app/shared/python
+RUN pip install -e /app/shared/python/hap_shared
+
+# Install every service's runtime deps in one cached layer.
+COPY api-gateway/requirements.txt                              /tmp/req/api-gateway.txt
+COPY services/auth-service/requirements.txt                    /tmp/req/auth-service.txt
+COPY services/agent-service/requirements.txt                   /tmp/req/agent-service.txt
+COPY services/execution-service/requirements.txt               /tmp/req/execution-service.txt
+COPY services/security-service/requirements.txt                /tmp/req/security-service.txt
+COPY services/memory-service/requirements.txt                  /tmp/req/memory-service.txt
+COPY services/voice-service/requirements.txt                   /tmp/req/voice-service.txt
+COPY services/audit-service/requirements.txt                   /tmp/req/audit-service.txt
+COPY services/notification-service/requirements.txt            /tmp/req/notification-service.txt
+COPY services/tool-connector-service/requirements.txt          /tmp/req/tool-connector-service.txt
+RUN cat /tmp/req/*.txt | sort -u > /tmp/req/all.txt && pip install -r /tmp/req/all.txt
+
+# Copy the rest of the repo. In dev we bind-mount over this.
+COPY . /app
+
+# Non-root user.
+RUN useradd -ms /bin/bash hap && chown -R hap:hap /app
+USER hap
+
+EXPOSE 8000-8099
+
+# Entrypoint resolves the service dir and runs uvicorn.
+ENTRYPOINT ["bash", "-c", "cd \"$HAP_SERVICE_DIR\" && exec uvicorn app.main:app --host 0.0.0.0 --port \"${HAP_SERVICE_PORT:-${PORT:-8000}}\" --proxy-headers ${HAP_DEV:+--reload --reload-dir /app/api-gateway --reload-dir /app/services --reload-dir /app/shared}"]

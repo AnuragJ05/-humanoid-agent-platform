@@ -1,0 +1,7 @@
+Task failed.
+
+Title:    {{ title | default("(no title)") }}
+Task id:  {{ task_id }}
+Role:     {{ role | default("agent") }}
+Reason:   {{ reason | default("(unknown)") }}
+{% if last_step %}Last step: {{ last_step }}{% endif %}

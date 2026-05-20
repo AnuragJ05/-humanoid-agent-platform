@@ -1,0 +1,5 @@
+Approval {{ decision }} by {{ decided_by | default("(system)") }}.
+
+Approval id: {{ approval_id }}
+Step id:     {{ step_id }}
+Capability:  {{ capability or "(unknown)" }}

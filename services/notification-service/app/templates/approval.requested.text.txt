@@ -1,0 +1,20 @@
+An agent requested approval for a {{ assessment.level | default("caution") }} action.
+
+Capability:  {{ capability or "(unknown)" }}
+Risk score:  {{ assessment.score | default("?") }}
+Env:         {{ assessment.target_env | default("dev") }}
+{% if assessment.reasons -%}
+Reasons:
+{% for r in assessment.reasons -%}
+  - {{ r }}
+{% endfor -%}
+{% endif %}
+{% if diff_preview and diff_preview.command -%}
+Command:     {{ diff_preview.command }}
+{% endif -%}
+
+Open the approval queue:  {{ ui_url | default("/approvals") }}
+Approval id: {{ approval_id }}
+{% if two_person %}
+This action requires TWO distinct approvers (two-person rule).
+{% endif %}

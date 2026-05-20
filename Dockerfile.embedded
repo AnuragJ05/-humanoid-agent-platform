@@ -1,0 +1,87 @@
+# syntax=docker/dockerfile:1
+# Self-contained Semicolons image: embedded Postgres 16 + Redis + nginx + all services.
+# Very large (multi-GB). Prefer root Dockerfile (slim + external DB) for size limits.
+#
+# Build:  docker build -f Dockerfile.embedded -t hap-semicolons-embedded .
+# Run:    docker run --rm -p 8000:8000 -e HAP_EMBEDDED_DB=1 \
+#            -e POSTGRES_USER=hap -e POSTGRES_PASSWORD=hap -e POSTGRES_DB=hap \
+#            -e HAP_INTERNAL_JWT_SECRET=change-me hap-semicolons-embedded
+
+# --- Frontend (same-origin `/api` via nginx) ---
+FROM node:20-bookworm AS frontend_build
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm install --no-audit --no-fund
+COPY frontend .
+ENV VITE_USE_RELATIVE_API=1
+RUN npm run build
+
+# --- Runtime: Postgres 16 + Redis + nginx + Python services ---
+FROM python:3.11-bookworm
+
+ARG DOCKER_CLI_VERSION=27.4.1
+ARG PGVECTOR_REF=v0.7.4
+
+RUN set -eux; \
+  apt-get update; \
+  apt-get install -y --no-install-recommends \
+    ca-certificates curl wget gnupg lsb-release \
+    git build-essential \
+    libpq-dev \
+    redis-server \
+    nginx \
+    dumb-init \
+  ; \
+  wget -O /tmp/pg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc; \
+  gpg --batch --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg /tmp/pg.asc; \
+  echo "deb http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list; \
+  apt-get update; \
+  apt-get install -y --no-install-recommends \
+    postgresql-16 \
+    postgresql-client-16 \
+    postgresql-server-dev-16 \
+  ; \
+  git clone --depth 1 --branch "${PGVECTOR_REF}" https://github.com/pgvector/pgvector.git /tmp/pgvector; \
+  make -C /tmp/pgvector -j"$(nproc)"; \
+  make -C /tmp/pgvector install; \
+  rm -rf /tmp/pgvector; \
+  ARCH="$(dpkg --print-architecture)"; \
+  case "$ARCH" in amd64) DARCH=x86_64 ;; arm64) DARCH=aarch64 ;; *) echo "unsupported arch: $ARCH"; exit 1 ;; esac; \
+  curl -fsSL "https://download.docker.com/linux/static/stable/${DARCH}/docker-${DOCKER_CLI_VERSION}.tgz" | tar xz -C /tmp; \
+  mv /tmp/docker/docker /usr/local/bin/docker; \
+  chmod +x /usr/local/bin/docker; \
+  rm -rf /tmp/docker; \
+  apt-get purge -y --auto-remove postgresql-server-dev-16; \
+  rm -rf /var/lib/apt/lists/*
+
+ENV PATH=/usr/lib/postgresql/16/bin:${PATH}
+ENV HAP_EMBEDDED_DB=1
+WORKDIR /app
+
+COPY shared/python /app/shared/python
+RUN pip install --no-cache-dir -e /app/shared/python/hap_shared
+
+COPY api-gateway/requirements.txt /tmp/req/api-gateway.txt
+COPY services/auth-service/requirements.txt /tmp/req/auth-service.txt
+COPY services/agent-service/requirements.txt /tmp/req/agent-service.txt
+COPY services/execution-service/requirements.txt /tmp/req/execution-service.txt
+COPY services/security-service/requirements.txt /tmp/req/security-service.txt
+COPY services/memory-service/requirements.txt /tmp/req/memory-service.txt
+COPY services/voice-service/requirements.txt /tmp/req/voice-service.txt
+COPY services/audit-service/requirements.txt /tmp/req/audit-service.txt
+COPY services/notification-service/requirements.txt /tmp/req/notification-service.txt
+COPY services/tool-connector-service/requirements.txt /tmp/req/tool-connector-service.txt
+RUN cat /tmp/req/*.txt | sort -u > /tmp/req/all.txt \
+  && pip install --no-cache-dir -r /tmp/req/all.txt \
+  && rm -rf /tmp/req
+
+COPY . /app
+COPY --from=frontend_build /app/frontend/dist /usr/share/nginx/html
+
+COPY scripts/semicolons/entrypoint.sh /entrypoint.sh
+COPY scripts/semicolons/nginx.conf /etc/nginx/conf.d/default.conf
+RUN chmod +x /entrypoint.sh && rm -f /etc/nginx/sites-enabled/default
+
+EXPOSE 8000
+
+ENTRYPOINT ["/usr/bin/dumb-init", "--", "/entrypoint.sh"]

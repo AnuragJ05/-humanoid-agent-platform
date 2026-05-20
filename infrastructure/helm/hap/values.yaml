@@ -1,0 +1,35 @@
+image:
+  registry: ghcr.io/your-org/hap
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+services:
+  apiGateway:    { port: 8080, replicas: 2 }
+  authService:   { port: 8001, replicas: 2 }
+  agentService:  { port: 8002, replicas: 3 }
+  executionService: { port: 8003, replicas: 2 }
+  securityService:  { port: 8004, replicas: 2 }
+  memoryService:    { port: 8005, replicas: 2 }
+  voiceService:     { port: 8006, replicas: 2 }
+  auditService:     { port: 8007, replicas: 1 }
+  notificationService: { port: 8008, replicas: 1 }
+  toolConnectorService: { port: 8009, replicas: 2 }
+
+postgres:
+  host: postgres
+  port: 5432
+redis:
+  host: redis
+  port: 6379
+
+ingress:
+  enabled: true
+  host: hap.example.com
+  tls: true
+
+vault:
+  enabled: true
+  role: hap
+
+observability:
+  otelEndpoint: http://otel-collector.observability.svc.cluster.local:4317

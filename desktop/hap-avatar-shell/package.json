@@ -1,0 +1,13 @@
+{
+  "name": "hap-avatar-shell",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Always-on-top Electron window for the HAP floating avatar (loads the web UI)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.2.1"
+  }
+}
